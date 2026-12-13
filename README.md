@@ -1,11 +1,10 @@
 # Servicios de Radio Social
 
-Prototipo Windows en C++ y wxWidgets. Integra el sitio oficial de WhatsApp Web con Microsoft Edge WebView2 y un marco nativo. No es un producto de WhatsApp ni de Meta.
+Demostración local para Windows en C++ y wxWidgets, sin navegador integrado. Las cuentas Personal y Radio y sus conversaciones son ficticias. No pide teléfono, no se vincula a WhatsApp, no envía mensajes y no hace llamadas ni muestra estados reales.
 
-En la compilación de prueba, abre **Cuentas > Añadir cuenta de WhatsApp** para crear otra sesión, aunque sea de la misma red. Solo asigna un nombre al perfil. La vinculación del teléfono se hace en la página oficial. **Cuentas > Cambiar de cuenta** cambia la sesión activa; solo se muestra una a la vez. Los datos del navegador permanecen en carpetas locales distintas. La aplicación no carga scripts personalizados en WhatsApp ni envía mensajes sola.
+- F6 cambia el foco al selector de cuenta.
+- F7 va a la lista de chats, F8 a la búsqueda, F9 al cuadro de mensaje y F11 al historial.
+- El menú **Ir a** ofrece los mismos destinos. Los borradores de la demostración se conservan al cambiar de chat o cuenta hasta cerrar el programa.
+- **Ayuda > Buscar actualizaciones** verifica el feed propio y pide confirmación antes de instalar. No se ha publicado una versión estable de este prototipo.
 
-Usa **Ir a WhatsApp** o el menú **Red** para entrar al contenido. No des por probados estados, llamadas ni navegación NVDA hasta hacer las pruebas de `tests/aceptacion.md`. La opción de abrir WhatsApp Web en el navegador usa la sesión de ese navegador, no la del perfil de la app.
-
-El código propio está sujeto a `LICENSE.txt`. wxWidgets y Microsoft Edge WebView2 conservan sus licencias.
-
-Desde 0.1.1, la aplicación comprueba actualizaciones al abrirse y desde **Ayuda > Buscar actualizaciones** (Ctrl+Alt+U). Solo consulta las versiones estables de `ServiciosRadioSocial-Updates`, verifica el tamaño y el SHA-256 del instalador y pregunta antes de descargarlo y abrirlo. La primera instalación con actualizador se hace manualmente. Cada instalación mantiene las carpetas locales de perfiles.
+El código de Servicios de Radio Social se distribuye según `LICENSE.txt`. Las dependencias conservan sus licencias.

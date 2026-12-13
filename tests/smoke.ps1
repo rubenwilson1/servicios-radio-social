@@ -10,9 +10,9 @@ $p = Start-Process $exe -ArgumentList "--smoke-result=`"$probe`"" -PassThru
 try {
     $end = (Get-Date).AddSeconds(75)
     while (-not (Test-Path $probe) -and (Get-Date) -lt $end -and -not $p.HasExited) { Start-Sleep -Milliseconds 500 }
-    if (-not (Test-Path $probe)) { throw 'No WebView2 startup result' }
+    if (-not (Test-Path $probe)) { throw 'No native UI startup result' }
     $value = (Get-Content $probe -ErrorAction Stop | Out-String).Trim()
-    if ($value -ne 'ok-whatsapp-origin') { throw "Startup check: $value" }
+    if ($value -ne 'ok-native-focus-and-profiles') { throw "Startup check: $value" }
     $p.Refresh()
     if ($p.HasExited -or $p.MainWindowHandle -eq 0) { throw 'Main window missing' }
     $screen = Join-Path $env:RUNNER_TEMP 'srs-window.png'
@@ -23,7 +23,7 @@ try {
     $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
     $bitmap.Save($screen, [System.Drawing.Imaging.ImageFormat]::Png)
     $graphics.Dispose(); $bitmap.Dispose()
-    Write-Output 'Installed executable created main window, registered permissions and loaded the official WhatsApp Web origin. No login, status, call or NVDA test was performed.'
+    Write-Output 'Installed executable created a native main window. Focus dispatch, search without results and two independent drafts passed. No real account, network-provider or NVDA test was performed.'
     (Get-FileHash $setup).Hash
 } finally {
     if (-not $p.HasExited) {

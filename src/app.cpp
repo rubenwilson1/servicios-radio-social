@@ -1,277 +1,218 @@
 #include <wx/wx.h>
 #include <wx/cmdline.h>
 #include <wx/filename.h>
-#include <wx/fileconf.h>
-#include <wx/choicdlg.h>
-#include <wx/textdlg.h>
+#include <wx/stdpaths.h>
 #include <wx/snglinst.h>
-#include <wx/utils.h>
 #include <wx/timer.h>
-#include <memory>
-#include <chrono>
-#include <future>
-#include <system_error>
 #include <windows.h>
 #include <shellapi.h>
-#include "updater.h"
-#include <wx/stdpaths.h>
-#include <wx/webview.h>
-#include <WebView2.h>
-#include <wrl.h>
+#include <chrono>
+#include <future>
 #include <fstream>
-#include <filesystem>
-#include "origin.h"
-
-using Microsoft::WRL::ComPtr;
-using Microsoft::WRL::Callback;
+#include <memory>
+#include <system_error>
+#include "updater.h"
+#include "demo_provider.h"
 
 namespace {
-constexpr auto Home = L"https://web.whatsapp.com/";
-constexpr auto Blank = L"about:blank";
-constexpr int Focus = wxID_HIGHEST + 10, OpenBrowser = Focus + 1, AddProfile = Focus + 2, ChooseProfile = Focus + 3, CheckUpdates = Focus + 4;
-
-class NetworkPanel : public wxPanel {
-public:
-    explicit NetworkPanel(wxWindow* parent) : wxPanel(parent) {}
-    virtual void ReloadContent() = 0;
-    virtual void FocusContent() = 0;
-};
-
-class WhatsAppPanel final : public NetworkPanel {
-public:
-    WhatsAppPanel(wxFrame* frame, const wxString& profileDir, const wxString& profileName, const wxString& result)
-        : NetworkPanel(frame), frame_(frame), testResult_(result) {
-        auto* sizer = new wxBoxSizer(wxVERTICAL);
-        auto* heading = new wxStaticText(this, wxID_ANY, L"WhatsApp | Perfil: " + profileName);
-        heading->SetFont(heading->GetFont().Bold());
-        sizer->Add(heading, 0, wxLEFT | wxRIGHT | wxTOP, 12);
-        button_ = new wxButton(this, Focus, L"&Ir a WhatsApp");
-        button_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { FocusContent(); });
-        button_->Disable();
-        sizer->Add(button_, 0, wxALL, 12);
-        SetSizer(sizer);
-        frame_->SetStatusText(L"Iniciando WhatsApp Web…");
-
-        if (!wxWebView::IsBackendAvailable(wxWebViewBackendEdge)) {
-            SetFailure(sizer, L"Falta Microsoft Edge WebView2 Runtime. Instálalo y vuelve a abrir la aplicación.", "runtime-missing");
-            return;
-        }
-        if (!wxFileName::DirExists(profileDir) && !wxFileName::Mkdir(profileDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
-            SetFailure(sizer, L"No se pudo crear la carpeta local del perfil de WhatsApp.", "profile-directory");
-            return;
-        }
-        auto config = wxWebView::NewConfiguration(wxWebViewBackendEdge);
-        config.SetDataPath(profileDir);
-        view_ = wxWebView::New(config);
-        if (!view_) {
-            SetFailure(sizer, L"No se pudo iniciar el componente de WhatsApp Web.", "backend-allocation");
-            return;
-        }
-        view_->Bind(wxEVT_WEBVIEW_CREATED, &WhatsAppPanel::OnCreated, this);
-        view_->Bind(wxEVT_WEBVIEW_NAVIGATING, &WhatsAppPanel::OnNavigating, this);
-        view_->Bind(wxEVT_WEBVIEW_NEWWINDOW, [this](wxWebViewEvent& event) {
-            event.Veto();
-            if (event.GetNavigationAction() == wxWEBVIEW_NAV_ACTION_USER && IsWhatsAppUrl(event.GetURL().ToStdWstring())) {
-                const auto url = event.GetURL();
-                CallAfter([this, url] { if (view_) view_->LoadURL(url); });
-            }
-        });
-        view_->Bind(wxEVT_WEBVIEW_LOADED, &WhatsAppPanel::OnLoaded, this);
-        view_->Bind(wxEVT_WEBVIEW_ERROR, &WhatsAppPanel::OnLoadError, this);
-        if (!view_->Create(this, wxID_ANY, Blank)) {
-            delete view_;
-            view_ = nullptr;
-            SetFailure(sizer, L"No se pudo abrir WhatsApp Web.", "backend-create");
-            return;
-        }
-        view_->SetName(L"Contenido de WhatsApp Web");
-        view_->EnableAccessToDevTools(false);
-        sizer->Add(view_, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
-        button_->Enable();
-        CallAfter([this] { if (wxWindow::FindFocus() == nullptr) button_->SetFocus(); });
-    }
-    ~WhatsAppPanel() override {
-        if (core_ && permissionRegistered_) core_->remove_PermissionRequested(permissionToken_);
-    }
-    void ReloadContent() override {
-        if (!view_ || !core_) return;
-        frame_->SetStatusText(L"Recargando WhatsApp Web…");
-        view_->LoadURL(Home);
-    }
-    void FocusContent() override {
-        if (view_ && core_) view_->SetFocus();
-    }
-private:
-    wxFrame* frame_;
-    wxString testResult_;
-    wxWebView* view_ = nullptr;
-    wxButton* button_ = nullptr;
-    ComPtr<ICoreWebView2> core_;
-    EventRegistrationToken permissionToken_{};
-    bool permissionRegistered_ = false;
-    bool smokeDone_ = false;
-
-    void Smoke(const char* result) {
-        if (testResult_.empty() || smokeDone_) return;
-        std::ofstream output{std::filesystem::path(testResult_.ToStdWstring())};
-        output << result << '\n';
-        output.close();
-        smokeDone_ = true;
-    }
-    void SetFailure(wxSizer* sizer, const wxString& text, const char* result) {
-        frame_->SetStatusText(text);
-        sizer->Add(new wxStaticText(this, wxID_ANY, text), 0, wxALL, 12);
-        Smoke(result);
-    }
-    void OnCreated(wxWebViewEvent&) {
-        // The wxWidgets 3.4 Edge backend returns ICoreWebView2_2*.
-        auto* native = static_cast<ICoreWebView2_2*>(view_->GetNativeBackend());
-        if (!native || FAILED(native->QueryInterface(IID_PPV_ARGS(&core_)))) {
-            frame_->SetStatusText(L"No se pudo conectar con el componente de WhatsApp Web.");
-            Smoke("backend-native");
-            return;
-        }
-        auto handler = Callback<ICoreWebView2PermissionRequestedEventHandler>(
-            [this](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* args) -> HRESULT {
-                return OnPermission(args);
-            });
-        permissionRegistered_ = SUCCEEDED(core_->add_PermissionRequested(handler.Get(), &permissionToken_));
-        if (!permissionRegistered_) {
-            frame_->SetStatusText(L"No se pudieron configurar los permisos de llamadas.");
-            Smoke("permission-hook");
-            return;
-        }
-        // wxWidgets finishes registering its navigation events after CREATED.
-        CallAfter([this] {
-            ComPtr<ICoreWebView2Settings> settings;
-            if (SUCCEEDED(core_->get_Settings(&settings)) && settings) {
-                settings->put_IsWebMessageEnabled(FALSE);
-                ComPtr<ICoreWebView2Settings8> settings8;
-                if (SUCCEEDED(settings.As(&settings8))) settings8->put_IsReputationCheckingRequired(TRUE);
-            }
-            view_->LoadURL(Home);
-        });
-    }
-    HRESULT OnPermission(ICoreWebView2PermissionRequestedEventArgs* args) {
-        COREWEBVIEW2_PERMISSION_KIND kind{};
-        LPWSTR uri = nullptr;
-        args->get_PermissionKind(&kind);
-        args->get_Uri(&uri);
-        const bool trusted = uri && IsWhatsAppUrl(uri) && IsWhatsAppUrl(view_->GetCurrentURL().ToStdWstring());
-        CoTaskMemFree(uri);
-        ComPtr<ICoreWebView2PermissionRequestedEventArgs3> args3;
-        const bool temporary = SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&args3))) &&
-                               SUCCEEDED(args3->put_SavesInProfile(FALSE));
-        if (!trusted) return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
-        if (kind != COREWEBVIEW2_PERMISSION_KIND_MICROPHONE && kind != COREWEBVIEW2_PERMISSION_KIND_CAMERA)
-            return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DEFAULT);
-        if (!temporary) return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
-        ComPtr<ICoreWebView2Deferral> deferral;
-        if (FAILED(args->GetDeferral(&deferral)) || !deferral)
-            return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
-        ComPtr<ICoreWebView2PermissionRequestedEventArgs> request(args);
-        // Keep media off until the user agrees.
-        CallAfter([this, kind, request, deferral] {
-            const bool mic = kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE;
-            int answer = wxNO;
-            if (view_ && IsWhatsAppUrl(view_->GetCurrentURL().ToStdWstring())) {
-                wxMessageDialog dialog(this,
-                    mic ? L"WhatsApp Web quiere usar el micrófono. ¿Permitir esta solicitud?"
-                        : L"WhatsApp Web quiere usar la cámara. ¿Permitir esta solicitud?",
-                    L"Permiso de WhatsApp Web", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
-                answer = dialog.ShowModal();
-            }
-            request->put_State(answer == wxID_YES ? COREWEBVIEW2_PERMISSION_STATE_ALLOW
-                                                  : COREWEBVIEW2_PERMISSION_STATE_DENY);
-            deferral->Complete();
-        });
-        return S_OK;
-    }
-    void OnNavigating(wxWebViewEvent& event) {
-        if (!event.IsTargetMainFrame()) return;
-        if (event.GetURL() == Blank || IsWhatsAppUrl(event.GetURL().ToStdWstring())) return;
-        event.Veto();
-        frame_->SetStatusText(L"Enlace externo no abierto en el perfil de WhatsApp.");
-    }
-    void OnLoaded(wxWebViewEvent& event) {
-        if (!IsWhatsAppUrl(event.GetURL().ToStdWstring())) return;
-        frame_->SetStatusText(L"WhatsApp Web cargado. Usa Ir a WhatsApp para entrar al contenido.");
-        if (permissionRegistered_) Smoke("ok-whatsapp-origin");
-    }
-    void OnLoadError(wxWebViewEvent& event) {
-        if (event.GetURL() == Blank) return;
-        frame_->SetStatusText(L"WhatsApp Web no pudo cargar. Usa Red, Recargar WhatsApp.");
-        Smoke("page-load-error");
-    }
-};
+constexpr int GoChats = wxID_HIGHEST + 20, GoSearch = GoChats + 1, GoComposer = GoChats + 2,
+              GoProfile = GoChats + 3, GoHistory = GoChats + 4, CheckUpdates = GoChats + 5;
 
 class MainFrame final : public wxFrame {
 public:
-    MainFrame(const wxString& root, const wxString& result)
-        : wxFrame(nullptr, wxID_ANY, L"Servicios de Radio Social", wxDefaultPosition, wxSize(1040, 730)),
-          root_(root), result_(result), updateTimer_(this) {
+    MainFrame(const wxString& root, const wxString& smoke)
+        : wxFrame(nullptr, wxID_ANY, L"Servicios de Radio Social", wxDefaultPosition, wxSize(980, 690)),
+          root_(root), smoke_(smoke), updateTimer_(this) {
+        auto* navMenu = new wxMenu;
+        navMenu->Append(GoProfile, L"&Cuentas\tF6");
+        navMenu->Append(GoChats, L"&Chats\tF7");
+        navMenu->Append(GoSearch, L"&Buscar chats\tF8");
+        navMenu->Append(GoComposer, L"&Escribir mensaje\tF9");
+        navMenu->Append(GoHistory, L"&Historial\tF11");
+        auto* help = new wxMenu;
+        help->Append(CheckUpdates, L"&Buscar actualizaciones…\tCtrl-Alt-U");
+        auto* file = new wxMenu;
+        file->Append(wxID_EXIT, L"&Salir");
+        auto* menu = new wxMenuBar;
+        menu->Append(file, L"&Archivo"); menu->Append(navMenu, L"&Ir a"); menu->Append(help, L"A&yuda");
+        SetMenuBar(menu);
         CreateStatusBar();
-        auto* actions = new wxMenu;
-        actions->Append(Focus, L"&Ir a WhatsApp\tF6");
-        actions->Append(wxID_REFRESH, L"&Recargar WhatsApp\tF5");
-        actions->Append(OpenBrowser, L"Abrir WhatsApp Web en el &navegador");
-        actions->AppendSeparator();
-        actions->Append(wxID_EXIT, L"&Salir");
-        auto* profiles = new wxMenu;
-        profiles->Append(AddProfile, L"&Añadir cuenta de WhatsApp…");
-        profiles->Append(ChooseProfile, L"&Cambiar de cuenta…");
-        auto* menuBar = new wxMenuBar;
-        menuBar->Append(actions, L"&Red");
-        if (result_.empty()) menuBar->Append(profiles, L"&Cuentas");
-        else delete profiles;
-        if (result_.empty()) {
-            auto* help = new wxMenu;
-            help->Append(CheckUpdates, L"&Buscar actualizaciones…\tCtrl-Alt-U");
-            menuBar->Append(help, L"A&yuda");
+        SetStatusText(L"Demostración local. No conecta con WhatsApp.");
+        auto* panel = new wxPanel(this);
+        auto* page = new wxBoxSizer(wxVERTICAL);
+        auto* heading = new wxStaticText(panel, wxID_ANY, L"Servicios de Radio Social");
+        heading->SetFont(heading->GetFont().Bold());
+        page->Add(heading, 0, wxLEFT | wxRIGHT | wxTOP, 12);
+        page->Add(new wxStaticText(panel, wxID_ANY, L"Demostración local con datos ficticios. Sin conexión a ninguna cuenta real."), 0, wxALL, 12);
+        auto* row = new wxBoxSizer(wxHORIZONTAL);
+        auto* sidebar = new wxBoxSizer(wxVERTICAL);
+        auto* body = new wxBoxSizer(wxVERTICAL);
+        sidebar->Add(new wxStaticText(panel, wxID_ANY, L"Cuenta de prueba (F6)"), 0, wxBOTTOM, 4);
+        profiles_ = new wxChoice(panel, wxID_ANY);
+        profiles_->SetName(L"Cuenta de prueba");
+        for (const auto& p : provider_->Profiles()) { profiles_->Append(wxString(p.label)); profileIds_.push_back(p.id); }
+        profiles_->SetSelection(0);
+        sidebar->Add(profiles_, 0, wxEXPAND | wxBOTTOM, 16);
+        sidebar->Add(new wxStaticText(panel, wxID_ANY, L"Navegación"), 0, wxBOTTOM, 4);
+        for (const auto& cmd : std::vector<std::pair<int, wxString>>{{GoChats, L"Ir a chats (F7)"}, {GoSearch, L"Buscar chats (F8)"},
+                                                                  {GoComposer, L"Escribir mensaje (F9)"}, {GoHistory, L"Leer historial (F11)"}}) {
+            auto* b = new wxButton(panel, cmd.first, cmd.second);
+            b->Bind(wxEVT_BUTTON, [this, id = cmd.first](wxCommandEvent&) { Focus(id); });
+            sidebar->Add(b, 0, wxEXPAND | wxBOTTOM, 6);
         }
-        SetMenuBar(menuBar);
-        layout_ = new wxBoxSizer(wxVERTICAL);
-        SetSizer(layout_);
-        names_.Add(L"Principal");
-        long selected = 0;
-        if (result_.empty()) {
-            config_ = std::make_unique<wxFileConfig>("ServiciosRadioSocial", wxEmptyString,
-                root_ + L"\\perfiles.ini", wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
-            for (long id = 1; id < 1000; ++id) {
-                wxString name;
-                if (!config_->Read(ProfileKey(id), &name) || name.empty()) break;
-                names_.Add(name);
-            }
-            config_->Read("Seleccionado", &selected, 0L);
-            if (selected < 0 || static_cast<size_t>(selected) >= names_.size()) selected = 0;
-        }
-        ShowProfile(static_cast<size_t>(selected));
-        Bind(wxEVT_MENU, [this](wxCommandEvent&) { panel_->FocusContent(); }, Focus);
-        Bind(wxEVT_MENU, [this](wxCommandEvent&) { panel_->ReloadContent(); }, wxID_REFRESH);
-        Bind(wxEVT_MENU, [](wxCommandEvent&) { wxLaunchDefaultBrowser(Home); }, OpenBrowser);
+        sidebar->Add(new wxStaticText(panel, wxID_ANY, L"Llamadas y estados no disponibles en esta prueba."), 0, wxTOP, 14);
+        body->Add(new wxStaticText(panel, wxID_ANY, L"Buscar chats"), 0, wxBOTTOM, 4);
+        search_ = new wxTextCtrl(panel, wxID_ANY);
+        search_->SetName(L"Buscar chats");
+        body->Add(search_, 0, wxEXPAND | wxBOTTOM, 10);
+        body->Add(new wxStaticText(panel, wxID_ANY, L"Chats"), 0, wxBOTTOM, 4);
+        chats_ = new wxListBox(panel, wxID_ANY);
+        chats_->SetName(L"Chats");
+        body->Add(chats_, 1, wxEXPAND | wxBOTTOM, 10);
+        chatTitle_ = new wxStaticText(panel, wxID_ANY, L"Conversación");
+        chatTitle_->SetFont(chatTitle_->GetFont().Bold());
+        body->Add(chatTitle_, 0, wxBOTTOM, 4);
+        history_ = new wxListBox(panel, wxID_ANY);
+        history_->SetName(L"Historial de mensajes de prueba");
+        body->Add(history_, 1, wxEXPAND | wxBOTTOM, 10);
+        body->Add(new wxStaticText(panel, wxID_ANY, L"Escribir mensaje"), 0, wxBOTTOM, 4);
+        compose_ = new wxTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(-1, 65), wxTE_MULTILINE);
+        compose_->SetName(L"Escribir mensaje de prueba");
+        body->Add(compose_, 0, wxEXPAND | wxBOTTOM, 8);
+        send_ = new wxButton(panel, wxID_ANY, L"Añadir mensaje local de prueba");
+        body->Add(send_, 0, wxALIGN_RIGHT);
+        row->Add(sidebar, 0, wxEXPAND | wxRIGHT, 16);
+        row->Add(body, 1, wxEXPAND);
+        page->Add(row, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+        panel->SetSizer(page);
+        auto* frameLayout = new wxBoxSizer(wxVERTICAL);
+        frameLayout->Add(panel, 1, wxEXPAND);
+        SetSizer(frameLayout);
+        SetMinSize(wxSize(675, 530));
+        for (int id : {GoProfile, GoChats, GoSearch, GoComposer, GoHistory})
+            Bind(wxEVT_MENU, [this, id](wxCommandEvent&) { Focus(id); }, id);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
-        Bind(wxEVT_MENU, [this](wxCommandEvent&) { AddAccount(); }, AddProfile);
-        Bind(wxEVT_MENU, [this](wxCommandEvent&) {
-            wxSingleChoiceDialog dialog(this, L"Elige la cuenta que quieres usar.", L"Cambiar de cuenta de WhatsApp", names_);
-            dialog.SetSelection(static_cast<int>(active_));
-            if (dialog.ShowModal() == wxID_OK && dialog.GetSelection() >= 0 &&
-                static_cast<size_t>(dialog.GetSelection()) != active_)
-                ShowProfile(static_cast<size_t>(dialog.GetSelection()));
-        }, ChooseProfile);
-        if (result_.empty()) {
-            Bind(wxEVT_MENU, [this](wxCommandEvent&) { BeginCheck(true); }, CheckUpdates);
-            Bind(wxEVT_TIMER, &MainFrame::OnUpdateTick, this);
-            CallAfter([this] { BeginCheck(false); });
-        }
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { BeginCheck(true); }, CheckUpdates);
+        Bind(wxEVT_TIMER, &MainFrame::OnUpdateTick, this);
+        profiles_->Bind(wxEVT_CHOICE, [this](wxCommandEvent& e) { SwitchProfile(e.GetSelection()); });
+        search_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { RefreshChats(); });
+        chats_->Bind(wxEVT_LISTBOX, [this](wxCommandEvent& e) { SelectRow(e.GetSelection()); });
+        chats_->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) { Focus(GoComposer); });
+        compose_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { SaveDraft(); });
+        send_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { AppendDemoMessage(); });
+        SwitchProfile(0);
         Centre();
+        CallAfter([this] {
+            Focus(GoChats);
+            if (smoke_.empty()) BeginCheck(false);
+            else RunSmoke();
+        });
     }
 private:
-    wxString root_, result_;
-    wxArrayString names_;
-    std::unique_ptr<wxFileConfig> config_;
-    wxBoxSizer* layout_ = nullptr;
-    NetworkPanel* panel_ = nullptr;
-    size_t active_ = 0;
+    wxString root_, smoke_;
+    std::unique_ptr<social::Provider> provider_ = std::make_unique<social::DemoProvider>();
+    social::Drafts drafts_;
+    std::vector<social::Id> profileIds_, chatIds_;
+    social::Id profile_ = 0, chat_ = 0;
+    wxChoice* profiles_{};
+    wxListBox *chats_{}, *history_{};
+    wxTextCtrl *search_{}, *compose_{};
+    wxStaticText* chatTitle_{};
+    wxButton* send_{};
+
+    void SaveDraft() { drafts_.Save(profile_, chat_, compose_->GetValue().ToStdWstring()); }
+    void SwitchProfile(int row) {
+        if (row < 0 || static_cast<size_t>(row) >= profileIds_.size()) return;
+        SaveDraft();
+        profile_ = profileIds_[row];
+        chat_ = 0;
+        profiles_->SetSelection(row);
+        SetTitle(L"Servicios de Radio Social | Prueba local | " + profiles_->GetString(row));
+        search_->ChangeValue(wxEmptyString);
+        RefreshChats();
+    }
+    void RefreshChats() {
+        SaveDraft();
+        const auto query = search_->GetValue().Lower().Trim().Trim(false);
+        const auto items = provider_->Chats(profile_);
+        int selection = wxNOT_FOUND;
+        chats_->Freeze(); chats_->Clear(); chatIds_.clear();
+        for (const auto& item : items) {
+            const wxString label(item.label);
+            if (!query.empty() && !label.Lower().Contains(query)) continue;
+            if (item.id == chat_) selection = static_cast<int>(chatIds_.size());
+            chats_->Append(label); chatIds_.push_back(item.id);
+        }
+        if (selection == wxNOT_FOUND && !chatIds_.empty()) selection = 0;
+        chats_->SetSelection(selection);
+        chats_->Thaw();
+        SelectRow(selection);
+    }
+    void SelectRow(int row) {
+        SaveDraft();
+        chat_ = row < 0 || static_cast<size_t>(row) >= chatIds_.size() ? 0 : chatIds_[row];
+        RenderChat();
+    }
+    void RenderChat() {
+        history_->Clear();
+        wxString title = L"Ningún chat seleccionado";
+        for (const auto& item : provider_->Chats(profile_)) {
+            if (item.id != chat_) continue;
+            title = wxString(item.label);
+            for (const auto& message : item.messages) history_->Append(wxString(message));
+            break;
+        }
+        chatTitle_->SetLabel(title);
+        compose_->Enable(chat_ != 0); send_->Enable(chat_ != 0);
+        compose_->SetName(chat_ ? L"Escribir mensaje de prueba para " + title : wxString(L"Escribir mensaje de prueba"));
+        compose_->ChangeValue(wxString(drafts_.Load(profile_, chat_)));
+        Layout();
+    }
+    void AppendDemoMessage() {
+        auto value = compose_->GetValue().Trim().Trim(false);
+        if (!provider_->AppendLocalExample(profile_, chat_, value.ToStdWstring())) return;
+        drafts_.Save(profile_, chat_, L"");
+        RenderChat();
+        SetStatusText(L"Mensaje de prueba añadido. No se ha enviado nada.");
+        Focus(GoComposer);
+    }
+    void Focus(int id) {
+        wxWindow* target = nullptr;
+        switch (id) {
+            case GoProfile: target = profiles_; break;
+            case GoChats: target = chats_; break;
+            case GoSearch: target = search_; break;
+            case GoHistory: target = history_; break;
+            default: target = compose_; break;
+        }
+        if (target->IsEnabled()) target->SetFocus();
+        else {
+            SetStatusText(L"No hay un chat seleccionado.");
+            chats_->SetFocus();
+        }
+    }
+    void RunSmoke() {
+        bool ok = true;
+        for (auto [id, widget] : std::vector<std::pair<int, wxWindow*>>{{GoChats, chats_}, {GoSearch, search_},
+               {GoComposer, compose_}, {GoHistory, history_}, {GoProfile, profiles_}}) {
+            wxCommandEvent event(wxEVT_MENU, id);
+            ProcessWindowEvent(event);
+            ok = ok && wxWindow::FindFocus() == widget;
+        }
+        compose_->ChangeValue(L"draft from Personal");
+        SwitchProfile(1);
+        ok = ok && compose_->GetValue().empty() && history_->GetCount() == 1;
+        compose_->ChangeValue(L"draft from Radio");
+        SwitchProfile(0);
+        ok = ok && compose_->GetValue() == L"draft from Personal";
+        SwitchProfile(1);
+        ok = ok && compose_->GetValue() == L"draft from Radio";
+        search_->ChangeValue(L"no-match"); RefreshChats();
+        ok = ok && !compose_->IsEnabled() && chats_->GetCount() == 0;
+        SwitchProfile(0); compose_->ChangeValue(wxEmptyString); SaveDraft(); Focus(GoChats);
+        std::ofstream out{std::filesystem::path(smoke_.ToStdWstring())};
+        out << (ok ? "ok-native-focus-and-profiles" : "error-native-smoke") << '\n';
+    }
     wxTimer updateTimer_;
     std::future<social::Update> checking_;
     std::future<bool> downloading_;
@@ -305,7 +246,7 @@ private:
                 return;
             }
             const auto version = wxString::FromUTF8(found.tag.c_str());
-            if (wxMessageBox(L"Está disponible " + version + L". ¿Descargar e instalar ahora? Se cerrará la aplicación. No actualices durante una llamada.",
+            if (wxMessageBox(L"Está disponible " + version + L". ¿Descargar e instalar ahora? Se cerrará la aplicación. Guarda antes cualquier borrador de prueba.",
                              L"Actualización de Servicios de Radio Social", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES) return;
             const auto dir = root_ + L"\\Actualizaciones";
             if (!wxFileName::DirExists(dir) && !wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
@@ -351,71 +292,30 @@ private:
     }
 
 
-    static wxString ProfileKey(long id) { return wxString::Format("Cuenta%ld", id); }
-    void ShowProfile(size_t index) {
-        if (panel_) {
-            layout_->Detach(panel_);
-            panel_->Hide();
-            panel_->Destroy();
-        }
-        active_ = index;
-        auto dir = result_.empty() ? root_ + wxString::Format(L"\\Perfiles\\WhatsApp-%lu", static_cast<unsigned long>(index))
-                                   : result_ + L".webview";
-        // Store sessions by network and ID, not by name or telephone number.
-        panel_ = new WhatsAppPanel(this, dir, names_[index], result_);
-        layout_->Add(panel_, 1, wxEXPAND);
-        SetTitle(L"Servicios de Radio Social | WhatsApp | " + names_[index]);
-        Layout();
-        if (config_) { config_->Write("Seleccionado", static_cast<long>(index)); config_->Flush(); }
-    }
-    void AddAccount() {
-        if (!config_ || names_.size() >= 1000) return;
-        wxTextEntryDialog dialog(this, L"Ponle un nombre para identificarla, por ejemplo, Radio.", L"Añadir cuenta de WhatsApp");
-        if (dialog.ShowModal() != wxID_OK) return;
-        wxString name = dialog.GetValue().Trim().Trim(false);
-        if (name.empty() || name.size() > 60 || names_.Index(name, false) != wxNOT_FOUND) {
-            wxMessageBox(L"Escribe un nombre distinto, de entre 1 y 60 caracteres.", L"Nombre de cuenta", wxOK | wxICON_INFORMATION, this);
-            return;
-        }
-        const auto index = names_.size();
-        if (!config_->Write(ProfileKey(static_cast<long>(index)), name) || !config_->Flush()) {
-            wxMessageBox(L"No se pudo guardar la nueva cuenta.", L"Cuentas", wxOK | wxICON_ERROR, this);
-            return;
-        }
-        names_.Add(name);
-        ShowProfile(index);
-    }
 };
-
 class SocialApp final : public wxApp {
-    wxString testResult_;
-    std::unique_ptr<wxSingleInstanceChecker> singleInstance_;
+    wxString smoke_;
+    std::unique_ptr<wxSingleInstanceChecker> guard_;
     void OnInitCmdLine(wxCmdLineParser& parser) override {
         wxApp::OnInitCmdLine(parser);
-        parser.AddOption(wxEmptyString, "smoke-result", "Write the Windows CI smoke-test outcome");
+        parser.AddOption(wxEmptyString, "smoke-result", "Write the Windows native UI smoke-test outcome");
     }
     bool OnCmdLineParsed(wxCmdLineParser& parser) override {
-        parser.Found("smoke-result", &testResult_);
+        parser.Found("smoke-result", &smoke_);
         return wxApp::OnCmdLineParsed(parser);
     }
     bool OnInit() override {
         if (!wxApp::OnInit()) return false;
         SetAppName("ServiciosRadioSocial");
-        const auto root = wxStandardPaths::Get().GetUserLocalDataDir();
-        if (testResult_.empty()) {
-            singleInstance_ = std::make_unique<wxSingleInstanceChecker>("ServiciosRadioSocial-" + wxGetUserId());
-            if (singleInstance_->IsAnotherRunning()) {
+        if (smoke_.empty()) {
+            guard_ = std::make_unique<wxSingleInstanceChecker>("ServiciosRadioSocial-" + wxGetUserId());
+            if (guard_->IsAnotherRunning()) {
                 wxMessageBox(L"Ya hay una ventana de Servicios de Radio Social abierta.", L"Servicios de Radio Social", wxOK | wxICON_INFORMATION);
                 return false;
             }
-            if (!wxFileName::DirExists(root) && !wxFileName::Mkdir(root, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
-                wxMessageBox(L"No se pudo crear la carpeta local de la aplicación.", L"Servicios de Radio Social", wxOK | wxICON_ERROR);
-                return false;
-            }
         }
-        auto* frame = new MainFrame(root, testResult_);
-        SetTopWindow(frame);
-        frame->Show();
+        auto* frame = new MainFrame(wxStandardPaths::Get().GetUserLocalDataDir(), smoke_);
+        SetTopWindow(frame); frame->Show();
         return true;
     }
 };

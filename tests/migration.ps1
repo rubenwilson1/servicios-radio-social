@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-# The original 0.1.0 setup script and app ID, rebuilt with the CI binary solely to exercise setup layout.
+# The fixture uses the original 0.1.0 app ID and setup layout with the CI binary and without Edge prerequisites.
 $prior = Join-Path $env:RUNNER_TEMP 'srs-base-migration-test.exe'
 $setup = (Resolve-Path 'dist/ServiciosRadioSocial_Setup.exe').Path
 $install = Join-Path $env:LOCALAPPDATA 'Programs/ServiciosRadioSocial'
@@ -24,4 +24,4 @@ Install $setup
 if (-not (Test-Path $app) -or ((Get-FileHash $app).Hash -ne (Get-FileHash 'build/ServiciosRadioSocial.exe').Hash)) { throw 'Update not installed in place' }
 if ((Get-ChildItem $install -Filter 'unins*.exe').Count -ne 1) { throw 'Update created a parallel installation entry' }
 foreach ($path in $fixtures.Keys) { if ((Get-Content -LiteralPath $path -Raw).TrimEnd() -ne $fixtures[$path]) { throw 'Profile data changed during install' } }
-Write-Output 'Original 0.1.0 setup layout -> 0.1.1 setup: one installation entry and both dummy profile trees intact.'
+Write-Output 'Original 0.1.0 setup layout -> 0.2.0 setup: one installation entry and both dummy profile trees intact.'
