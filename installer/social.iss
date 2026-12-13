@@ -24,8 +24,8 @@ CloseApplications=yes
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Files]
-Source: "..\build\Release\ServiciosRadioSocial.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\build\Release\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\ServiciosRadioSocial.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "..\build\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
