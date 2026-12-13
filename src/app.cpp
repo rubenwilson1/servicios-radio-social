@@ -6,7 +6,14 @@
 #include <wx/textdlg.h>
 #include <wx/snglinst.h>
 #include <wx/utils.h>
+#include <wx/timer.h>
 #include <memory>
+#include <chrono>
+#include <future>
+#include <system_error>
+#include <windows.h>
+#include <shellapi.h>
+#include "updater.h"
 #include <wx/stdpaths.h>
 #include <wx/webview.h>
 #include <WebView2.h>
@@ -21,7 +28,7 @@ using Microsoft::WRL::Callback;
 namespace {
 constexpr auto Home = L"https://web.whatsapp.com/";
 constexpr auto Blank = L"about:blank";
-constexpr int Focus = wxID_HIGHEST + 10, OpenBrowser = Focus + 1, AddProfile = Focus + 2, ChooseProfile = Focus + 3;
+constexpr int Focus = wxID_HIGHEST + 10, OpenBrowser = Focus + 1, AddProfile = Focus + 2, ChooseProfile = Focus + 3, CheckUpdates = Focus + 4;
 
 class NetworkPanel : public wxPanel {
 public:
@@ -202,7 +209,7 @@ class MainFrame final : public wxFrame {
 public:
     MainFrame(const wxString& root, const wxString& result)
         : wxFrame(nullptr, wxID_ANY, L"Servicios de Radio Social", wxDefaultPosition, wxSize(1040, 730)),
-          root_(root), result_(result) {
+          root_(root), result_(result), updateTimer_(this) {
         CreateStatusBar();
         auto* actions = new wxMenu;
         actions->Append(Focus, L"&Ir a WhatsApp\tF6");
@@ -217,6 +224,11 @@ public:
         menuBar->Append(actions, L"&Red");
         if (result_.empty()) menuBar->Append(profiles, L"&Cuentas");
         else delete profiles;
+        if (result_.empty()) {
+            auto* help = new wxMenu;
+            help->Append(CheckUpdates, L"&Buscar actualizaciones…\tCtrl-Alt-U");
+            menuBar->Append(help, L"A&yuda");
+        }
         SetMenuBar(menuBar);
         layout_ = new wxBoxSizer(wxVERTICAL);
         SetSizer(layout_);
@@ -246,6 +258,11 @@ public:
                 static_cast<size_t>(dialog.GetSelection()) != active_)
                 ShowProfile(static_cast<size_t>(dialog.GetSelection()));
         }, ChooseProfile);
+        if (result_.empty()) {
+            Bind(wxEVT_MENU, [this](wxCommandEvent&) { BeginCheck(true); }, CheckUpdates);
+            Bind(wxEVT_TIMER, &MainFrame::OnUpdateTick, this);
+            CallAfter([this] { BeginCheck(false); });
+        }
         Centre();
     }
 private:
@@ -255,6 +272,84 @@ private:
     wxBoxSizer* layout_ = nullptr;
     NetworkPanel* panel_ = nullptr;
     size_t active_ = 0;
+    wxTimer updateTimer_;
+    std::future<social::Update> checking_;
+    std::future<bool> downloading_;
+    std::filesystem::path installer_;
+    bool showCheckResult_ = false;
+
+    void BeginCheck(bool manual) {
+        if (downloading_.valid()) return;
+        showCheckResult_ = showCheckResult_ || manual;
+        if (checking_.valid()) return;
+        if (manual) SetStatusText(L"Buscando actualizaciones…");
+        try { checking_ = std::async(std::launch::async, [] { return social::CheckUpdate(); }); }
+        catch (const std::exception&) { if (manual) SetStatusText(L"No se pudo iniciar la comprobación."); return; }
+        updateTimer_.Start(250);
+    }
+    void OnUpdateTick(wxTimerEvent&) {
+        using social::Update;
+        if (checking_.valid()) {
+            if (checking_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+            updateTimer_.Stop();
+            Update found;
+            try { found = checking_.get(); } catch (const std::exception&) {}
+            const bool manual = showCheckResult_;
+            showCheckResult_ = false;
+            if (found.status != Update::Status::Available) {
+                if (!manual) return;
+                const wxString message = found.status == Update::Status::Error ? L"No se pudo comprobar la actualización de forma segura." :
+                    found.status == Update::Status::NoRelease ? L"No hay una versión pública disponible todavía." : L"Ya tienes la última versión.";
+                SetStatusText(message);
+                wxMessageBox(message, L"Actualizaciones", wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            const auto version = wxString::FromUTF8(found.tag.c_str());
+            if (wxMessageBox(L"Está disponible " + version + L". ¿Descargar e instalar ahora? Se cerrará la aplicación. No actualices durante una llamada.",
+                             L"Actualización de Servicios de Radio Social", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES) return;
+            const auto dir = root_ + L"\\Actualizaciones";
+            if (!wxFileName::DirExists(dir) && !wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+                wxMessageBox(L"No se pudo preparar la carpeta de descarga.", L"Actualizaciones", wxOK | wxICON_ERROR, this);
+                return;
+            }
+            auto uniquePath = wxFileName::CreateTempFileName(dir + L"\\SRS-");
+            if (uniquePath.empty()) {
+                wxMessageBox(L"No se pudo preparar el archivo de descarga.", L"Actualizaciones", wxOK | wxICON_ERROR, this);
+                return;
+            }
+            wxRemoveFile(uniquePath);
+            installer_ = std::filesystem::path((uniquePath + L".exe").ToStdWstring());
+            try {
+                downloading_ = std::async(std::launch::async, [found, file = installer_] {
+                    return social::DownloadUpdate(found, file);
+                });
+            } catch (const std::exception&) {
+                wxMessageBox(L"No se pudo iniciar la descarga.", L"Actualizaciones", wxOK | wxICON_ERROR, this);
+                return;
+            }
+            SetStatusText(L"Descargando y verificando el instalador…");
+            updateTimer_.Start(250);
+            return;
+        }
+        if (!downloading_.valid() || downloading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        updateTimer_.Stop();
+        bool valid = false;
+        try { valid = downloading_.get(); } catch (const std::exception&) {}
+        if (!valid) {
+            std::error_code ec;
+            std::filesystem::remove(installer_, ec);
+            SetStatusText(L"No se pudo verificar el instalador.");
+            wxMessageBox(L"No se pudo descargar o verificar el instalador. No se ejecutó nada.", L"Actualizaciones", wxOK | wxICON_ERROR, this);
+            return;
+        }
+        const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(static_cast<HWND>(GetHandle()), L"open", installer_.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        if (result <= 32) {
+            wxMessageBox(L"Windows no inició el instalador. No se aplicó la actualización.", L"Actualizaciones", wxOK | wxICON_WARNING, this);
+            return;
+        }
+        Close();
+    }
+
 
     static wxString ProfileKey(long id) { return wxString::Format("Cuenta%ld", id); }
     void ShowProfile(size_t index) {

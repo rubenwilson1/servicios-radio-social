@@ -1,4 +1,4 @@
-#define AppVersion "0.1.0"
+#define AppVersion "0.1.1"
 [Setup]
 AppId=ServiciosRadioSocial
 AppName=Servicios de Radio Social
@@ -14,7 +14,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 LicenseFile=..\LICENSE.txt
 OutputDir=..\dist
-OutputBaseFilename=ServiciosRadioSocial_Setup_Prueba_0.1.0
+OutputBaseFilename=ServiciosRadioSocial_Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

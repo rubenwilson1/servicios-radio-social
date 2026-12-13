@@ -1,7 +1,7 @@
 name: Windows private trial
 on:
   push:
-    branches: [fase-1-whatsapp]
+    branches: [fase-1-actualizador]
 permissions:
   contents: read
 jobs:
@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Compile and test
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -19,7 +20,7 @@ jobs:
           if (-not $vs) { throw 'Visual Studio with the x64 MSVC toolchain not found' }
           Write-Output "Using MSVC installation $vs"
           $dev = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
-          $command = 'call "{0}" -no_logo -arch=amd64 -host_arch=amd64 && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target ServiciosRadioSocial origin_test --parallel 4' -f $dev
+          $command = 'call "{0}" -no_logo -arch=amd64 -host_arch=amd64 && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target ServiciosRadioSocial origin_test updater_test --parallel 4' -f $dev
           $buildScript = Join-Path $env:RUNNER_TEMP 'srs-build.cmd'
           Set-Content $buildScript -Value $command -Encoding ascii
           & cmd.exe /d /c $buildScript
@@ -40,12 +41,21 @@ jobs:
           if (-not $licenses) { throw 'wxWidgets license not found' }
           $webLicense = Get-ChildItem 'build/_deps' -Recurse -File -Filter '*LICENSE*' | Where-Object FullName -Match 'WebView2' | Select-Object -First 1
           if (-not $webLicense) { throw 'WebView2 license not found' }
-          (@('wxWidgets 3.4.0', '') + ($licenses | Get-Content) + @('', 'Microsoft Edge WebView2 SDK', '') + (Get-Content -LiteralPath $webLicense.FullName) + @('', 'WebView2 notices', '') + (Get-Content -LiteralPath (Join-Path $webLicense.DirectoryName 'NOTICE.txt'))) | Set-Content 'build/THIRD-PARTY.txt' -Encoding utf8
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" 'installer/social.iss'
+          (@('wxWidgets 3.4.0', '') + ($licenses | Get-Content) + @('', 'Microsoft Edge WebView2 SDK', '') + (Get-Content -LiteralPath $webLicense.FullName) + @('', 'nlohmann/json 3.12.0 (MIT)', '') + (Get-Content 'third-party/nlohmann-json-LICENSE.MIT') + @('', 'WebView2 notices', '') + (Get-Content -LiteralPath (Join-Path $webLicense.DirectoryName 'NOTICE.txt'))) | Set-Content 'build/THIRD-PARTY.txt' -Encoding utf8
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc 'installer/social.iss'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $original = git show '62403a305f7e18208f6772133bfc8dc81afec28b:installer/social.iss'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $original | Set-Content 'installer/base-migration-test.iss' -Encoding utf8
+          & $iscc 'installer/base-migration-test.iss'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item 'dist/ServiciosRadioSocial_Setup_Prueba_0.1.0.exe' "$env:RUNNER_TEMP/srs-base-migration-test.exe"
       - name: Smoke test the installed Windows executable
         shell: pwsh
-        run: ./tests/smoke.ps1
+        run: |
+          ./tests/migration.ps1
+          ./tests/smoke.ps1
       - name: Encrypt the trial installer before upload
         run: |
           $exe = (Get-ChildItem dist -Filter '*.exe' -File | Select-Object -First 1).FullName
