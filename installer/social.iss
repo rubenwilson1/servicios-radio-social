@@ -25,7 +25,6 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Files]
 Source: "..\build\ServiciosRadioSocial.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\build\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "..\build\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
