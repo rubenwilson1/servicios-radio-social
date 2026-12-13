@@ -1,2 +1,9 @@
-# servicios-radio-social
-Servicios de Radio Social. Aplicación de escritorio para Windows.
+# Servicios de Radio Social
+
+Prototipo Windows en C++ y wxWidgets. Integra el sitio oficial de WhatsApp Web con Microsoft Edge WebView2 y un marco nativo. No es un producto de WhatsApp ni de Meta.
+
+En la compilación de prueba, abre **Cuentas > Añadir cuenta de WhatsApp** para crear otra sesión, aunque sea de la misma red. Solo asigna un nombre al perfil. La vinculación del teléfono se hace en la página oficial. **Cuentas > Cambiar de cuenta** cambia la sesión activa; solo se muestra una a la vez. Los datos del navegador permanecen en carpetas locales distintas. La aplicación no carga scripts personalizados en WhatsApp ni envía mensajes sola.
+
+Usa **Ir a WhatsApp** o el menú **Red** para entrar al contenido. No des por probados estados, llamadas ni navegación NVDA hasta hacer las pruebas de `tests/aceptacion.md`. La opción de abrir WhatsApp Web en el navegador usa la sesión de ese navegador, no la del perfil de la app.
+
+El código propio está sujeto a `LICENSE.txt`. wxWidgets y Microsoft Edge WebView2 conservan sus licencias.

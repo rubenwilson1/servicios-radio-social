@@ -1,0 +1,4 @@
+Servicios de Radio Social
+Copyright (c) 2026 Servicios de Radio. Todos los derechos reservados.
+
+No se concede licencia para modificar, redistribuir o revender el código ni el programa. La visibilidad del repositorio no concede una licencia de código abierto. Las dependencias de terceros conservan sus respectivas licencias.

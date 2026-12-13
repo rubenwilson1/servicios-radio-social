@@ -1,0 +1,58 @@
+name: Windows private trial
+on:
+  push:
+    branches: [fase-1-whatsapp]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile and test
+        run: |
+          cmake -B build -G 'Visual Studio 17 2022' -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target ServiciosRadioSocial origin_test --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Fetch installer prerequisites and compile setup
+        run: |
+          $inno = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $inno
+          if ((Get-FileHash $inno).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw 'Inno Setup checksum mismatch' }
+          $p = Start-Process $inno -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed: $($p.ExitCode)" }
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile 'build/MicrosoftEdgeWebview2Setup.exe'
+          $sig = Get-AuthenticodeSignature 'build/MicrosoftEdgeWebview2Setup.exe'
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw 'WebView2 bootstrapper did not pass signature verification' }
+          $licenses = Get-Item 'build/_deps/wxwidgets-src/docs/licence.txt', 'build/_deps/wxwidgets-src/docs/lgpl.txt' -ErrorAction Stop
+          if (-not $licenses) { throw 'wxWidgets license not found' }
+          $webLicense = Get-ChildItem 'build/_deps' -Recurse -File -Filter '*LICENSE*' | Where-Object FullName -Match 'WebView2' | Select-Object -First 1
+          if (-not $webLicense) { throw 'WebView2 license not found' }
+          (@('wxWidgets 3.4.0', '') + ($licenses | Get-Content) + @('', 'Microsoft Edge WebView2 SDK', '') + (Get-Content -LiteralPath $webLicense.FullName) + @('', 'WebView2 notices', '') + (Get-Content -LiteralPath (Join-Path $webLicense.DirectoryName 'NOTICE.txt'))) | Set-Content 'build/THIRD-PARTY.txt' -Encoding utf8
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" 'installer/social.iss'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Smoke test the installed Windows executable
+        shell: pwsh
+        run: ./tests/smoke.ps1
+      - name: Encrypt the trial installer before upload
+        run: |
+          $exe = (Get-ChildItem dist -Filter '*.exe' -File | Select-Object -First 1).FullName
+          $openssl = (Get-Command openssl.exe -ErrorAction Stop).Source
+          Compress-Archive -Path $exe, "$env:RUNNER_TEMP/srs-window.png" -DestinationPath "$env:RUNNER_TEMP/phase1.zip"
+          & $openssl cms -encrypt -binary -aes-256-gcm -in "$env:RUNNER_TEMP/phase1.zip" -out dist/phase1-installer.cms -outform DER .github/phase1-artifact-recipient.pem
+          if ($LASTEXITCODE -ne 0) { throw 'Encryption failed' }
+          @((Get-FileHash $exe).Hash, (Get-FileHash dist/phase1-installer.cms).Hash) | Set-Content dist/sha256.txt -Encoding ascii
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: phase1-encrypted
+          path: |
+            dist/phase1-installer.cms
+            dist/sha256.txt
+          if-no-files-found: error
+          retention-days: 2
