@@ -8,3 +8,5 @@ Demostración local para Windows en C++ y wxWidgets, sin navegador integrado. La
 - **Ayuda > Buscar actualizaciones** verifica el feed propio y pide confirmación antes de instalar. No se ha publicado una versión estable de este prototipo.
 
 El código de Servicios de Radio Social se distribuye según `LICENSE.txt`. Las dependencias conservan sus licencias.
+
+Al minimizar, la ventana se oculta sin icono en la bandeja ni en la barra de tareas. Vuelve a abrir el mismo acceso del escritorio o del menú Inicio para recuperar la ventana. **Archivo > Salir** sí cierra la aplicación.

@@ -16,7 +16,7 @@
 
 namespace {
 constexpr int GoChats = wxID_HIGHEST + 20, GoSearch = GoChats + 1, GoComposer = GoChats + 2,
-              GoProfile = GoChats + 3, GoHistory = GoChats + 4, CheckUpdates = GoChats + 5;
+              GoProfile = GoChats + 3, GoHistory = GoChats + 4, CheckUpdates = GoChats + 5, HideWindow = GoChats + 6;
 
 class MainFrame final : public wxFrame {
 public:
@@ -32,6 +32,7 @@ public:
         auto* help = new wxMenu;
         help->Append(CheckUpdates, L"&Buscar actualizaciones…\tCtrl-Alt-U");
         auto* file = new wxMenu;
+        file->Append(HideWindow, L"&Ocultar ventana");
         file->Append(wxID_EXIT, L"&Salir");
         auto* menu = new wxMenuBar;
         menu->Append(file, L"&Archivo"); menu->Append(navMenu, L"&Ir a"); menu->Append(help, L"A&yuda");
@@ -91,6 +92,11 @@ public:
         SetMinSize(wxSize(675, 530));
         for (int id : {GoProfile, GoChats, GoSearch, GoComposer, GoHistory})
             Bind(wxEVT_MENU, [this, id](wxCommandEvent&) { Focus(id); }, id);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { Hide(); }, HideWindow);
+        Bind(wxEVT_ICONIZE, [this](wxIconizeEvent& event) {
+            if (event.IsIconized()) CallAfter([this] { if (IsIconized()) Hide(); });
+            event.Skip();
+        });
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { BeginCheck(true); }, CheckUpdates);
         Bind(wxEVT_TIMER, &MainFrame::OnUpdateTick, this);
@@ -107,6 +113,12 @@ public:
             if (smoke_.empty()) BeginCheck(false);
             else RunSmoke();
         });
+    }
+public:
+    void RestoreWindow() {
+        Show();
+        if (IsIconized()) Iconize(false);
+        Raise();
     }
 private:
     wxString root_, smoke_;
@@ -210,6 +222,11 @@ private:
         search_->ChangeValue(L"no-match"); RefreshChats();
         ok = ok && !compose_->IsEnabled() && chats_->GetCount() == 0;
         SwitchProfile(0); compose_->ChangeValue(wxEmptyString); SaveDraft(); Focus(GoChats);
+        wxCommandEvent hide(wxEVT_MENU, HideWindow);
+        ProcessWindowEvent(hide);
+        ok = ok && !IsShown();
+        RestoreWindow();
+        ok = ok && IsShown() && !IsIconized();
         std::ofstream out{std::filesystem::path(smoke_.ToStdWstring())};
         out << (ok ? "ok-native-focus-and-profiles" : "error-native-smoke") << '\n';
     }
@@ -296,6 +313,12 @@ private:
 class SocialApp final : public wxApp {
     wxString smoke_;
     std::unique_ptr<wxSingleInstanceChecker> guard_;
+    HANDLE reopen_ = nullptr;
+    wxTimer reopenTimer_;
+public:
+    SocialApp() : reopenTimer_(this) {}
+    ~SocialApp() override { if (reopen_) CloseHandle(reopen_); }
+private:
     void OnInitCmdLine(wxCmdLineParser& parser) override {
         wxApp::OnInitCmdLine(parser);
         parser.AddOption(wxEmptyString, "smoke-result", "Write the Windows native UI smoke-test outcome");
@@ -308,16 +331,34 @@ class SocialApp final : public wxApp {
         if (!wxApp::OnInit()) return false;
         SetAppName("ServiciosRadioSocial");
         if (smoke_.empty()) {
-            guard_ = std::make_unique<wxSingleInstanceChecker>("ServiciosRadioSocial-" + wxGetUserId());
+            const wxString instance = "ServiciosRadioSocial-" + wxGetUserId();
+            const auto eventName = (L"Local\\ServiciosRadioSocial-Reopen-" + wxGetUserId()).ToStdWstring();
+            reopen_ = CreateEventW(nullptr, FALSE, FALSE, eventName.c_str());
+            guard_ = std::make_unique<wxSingleInstanceChecker>(instance);
             if (guard_->IsAnotherRunning()) {
-                wxMessageBox(L"Ya hay una ventana de Servicios de Radio Social abierta.", L"Servicios de Radio Social", wxOK | wxICON_INFORMATION);
+                if (reopen_) SetEvent(reopen_);
+                else wxMessageBox(L"La aplicación ya está abierta, pero Windows no pudo volver a mostrarla.",
+                                  L"Servicios de Radio Social", wxOK | wxICON_INFORMATION);
+                // Skip the normal wxApp error path for a successful reopen.
+                CallAfter([this] { ExitMainLoop(); });
+                return true;
+            }
+            if (!reopen_) {
+                wxMessageBox(L"Windows no pudo preparar la reapertura de la ventana.", L"Servicios de Radio Social", wxOK | wxICON_ERROR);
                 return false;
             }
         }
         auto* frame = new MainFrame(wxStandardPaths::Get().GetUserLocalDataDir(), smoke_);
         SetTopWindow(frame); frame->Show();
+        if (reopen_) {
+            Bind(wxEVT_TIMER, [this, frame](wxTimerEvent&) {
+                if (WaitForSingleObject(reopen_, 0) == WAIT_OBJECT_0) frame->RestoreWindow();
+            }, reopenTimer_.GetId());
+            reopenTimer_.Start(200);
+        }
         return true;
     }
+    int OnExit() override { reopenTimer_.Stop(); return wxApp::OnExit(); }
 };
 }
 wxIMPLEMENT_APP(SocialApp);

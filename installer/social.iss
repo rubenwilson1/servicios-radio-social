@@ -30,3 +30,4 @@ Source: "..\build\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Servicios de Radio Social"; Filename: "{app}\ServiciosRadioSocial.exe"
+Name: "{userdesktop}\Servicios de Radio Social"; Filename: "{app}\ServiciosRadioSocial.exe"
