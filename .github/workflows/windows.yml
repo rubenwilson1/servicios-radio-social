@@ -51,8 +51,10 @@ jobs:
         shell: pwsh
         run: |
           ./tests/migration.ps1
-          ./tests/update-e2e.ps1
           ./tests/smoke.ps1
+      - name: Verify isolated automatic update and preserved profiles
+        shell: pwsh
+        run: ./tests/update-e2e.ps1
       - name: Encrypt the trial installer before upload
         run: |
           $exe = (Get-ChildItem dist -Filter '*.exe' -File | Select-Object -First 1).FullName

@@ -10,7 +10,8 @@ $expected = (Get-FileHash $installed).Hash
 # This isolated copy stands in for the previous app. It is not packaged or delivered.
 Copy-Item 'build/srs_isolated_update_test.exe' -Destination $installed -Force
 if ((Get-FileHash $installed).Hash -eq $expected) { throw 'Test harness not installed' }
-$feed = Start-Process python -ArgumentList ('tests/update-feed.py "{0}"' -f $setup) -PassThru
+$feedLog = Join-Path $env:RUNNER_TEMP "srs-update-feed.log"
+$feed = Start-Process python -RedirectStandardError $feedLog -ArgumentList ('tests/update-feed.py "{0}"' -f $setup) -PassThru
 try {
     $ready = $false
     for ($i = 0; $i -lt 20 -and -not $ready; $i++) {
@@ -30,22 +31,40 @@ try {
             if ($app.MainWindowHandle -ne 0) { $activated = $shell.AppActivate($app.Id) }
         }
         if (-not $activated) { throw 'Isolated test app window unavailable' }
-        $shell.SendKeys('^%u')
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class UpdateKeys {
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    public static void Key(byte key, bool up = false) { keybd_event(key, 0, up ? 2u : 0u, UIntPtr.Zero); }
+}
+"@
+        Start-Sleep -Milliseconds 250
+        [UpdateKeys]::Key(17); [UpdateKeys]::Key(18); [UpdateKeys]::Key(85)
+        [UpdateKeys]::Key(85, $true); [UpdateKeys]::Key(18, $true); [UpdateKeys]::Key(17, $true)
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
         $root = [Windows.Automation.AutomationElement]::RootElement
         $condition = [Windows.Automation.AndCondition]::new(
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id),
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Actualización de Servicios de Radio Social'))
+        $anchor = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
         $window = $null
         for ($i = 0; $i -lt 32 -and -not $window; $i++) {
             Start-Sleep -Milliseconds 250
             $window = $root.FindFirst([Windows.Automation.TreeScope]::Children, $condition)
+            if (-not $window) { $window = $anchor.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition) }
         }
-        if (-not $window) { throw 'Keyboard update check did not present confirmation' }
+        if (-not $window) {
+            $other = $root.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id))
+            foreach ($w in $other) { Write-Output ('App window: ' + $w.Current.Name) }
+            if (Test-Path $feedLog) { Get-Content $feedLog }
+            throw 'Keyboard update check did not present confirmation'
+        }
         $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants,
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '6'))
         if (-not $button) { throw 'Accessible Yes button missing' }
-        $button.SetFocus(); $shell.SendKeys(' ')
+        $button.SetFocus(); Start-Sleep -Milliseconds 150
+        [UpdateKeys]::Key(32); [UpdateKeys]::Key(32, $true)
         if (-not $app.WaitForExit(20000)) { throw 'Updater did not download, verify and launch the test setup' }
         $done = $false
         for ($i = 0; $i -lt 45 -and -not $done; $i++) {
