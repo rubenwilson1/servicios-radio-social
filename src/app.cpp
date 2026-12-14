@@ -332,7 +332,7 @@ private:
                 L"Está disponible " + version + L". ¿Descargar e instalar ahora?\nSe cerrará la aplicación. Guarda antes cualquier borrador de prueba.");
             layout->Add(text, 0, wxALL, 12);
             auto* buttons = new wxBoxSizer(wxHORIZONTAL);
-            auto* install = new wxButton(&dialog, wxID_ANY, L"Instalar actualización");
+            auto* install = new wxButton(&dialog, wxID_ANY, L"&Instalar actualización");
             auto* cancel = new wxButton(&dialog, wxID_CANCEL, L"Ahora no");
             buttons->Add(install, 0, wxRIGHT, 8);
             buttons->Add(cancel);
@@ -340,7 +340,7 @@ private:
             dialog.SetSizerAndFit(layout);
             install->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_YES); });
             cancel->SetDefault();
-            cancel->SetFocus();
+            dialog.CallAfter([cancel] { cancel->SetFocus(); });
             if (dialog.ShowModal() != wxID_YES) return;
             dialog.Hide();
             const auto dir = root_ + L"\\Actualizaciones";

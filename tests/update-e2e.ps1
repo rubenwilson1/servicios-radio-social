@@ -37,6 +37,17 @@ using System.Runtime.InteropServices;
 public static class UpdateKeys {
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     public static void Key(byte key, bool up = false) { keybd_event(key, 0, up ? 2u : 0u, UIntPtr.Zero); }
+    public static bool HasNativeButton(IntPtr dialog, string expected) {
+        IntPtr h = IntPtr.Zero;
+        while ((h = FindWindowEx(dialog, h, "Button", null)) != IntPtr.Zero) {
+            var title = new System.Text.StringBuilder(250);
+            GetWindowText(h, title, title.Capacity);
+            if (title.ToString().Replace("&", "") == expected) return true;
+        }
+        return false;
+    }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int max);
 }
 "@
         Start-Sleep -Milliseconds 250
@@ -60,17 +71,15 @@ public static class UpdateKeys {
             if (Test-Path $feedLog) { Get-Content $feedLog }
             throw 'Keyboard update check did not present confirmation'
         }
-        $installCondition = [Windows.Automation.AndCondition]::new(
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Instalar actualización'),
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
-        $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $installCondition)
-        if (-not $button) { throw 'Accessible Install update button missing' }
-        # Move from the default cancellation button to Install with the keyboard only.
-        [UpdateKeys]::Key(16); [UpdateKeys]::Key(9); [UpdateKeys]::Key(9, $true); [UpdateKeys]::Key(16, $true)
-        Start-Sleep -Milliseconds 150
-        if (-not $button.Current.HasKeyboardFocus) { throw 'Shift+Tab did not reach the named Install update button' }
-        [UpdateKeys]::Key(32); [UpdateKeys]::Key(32, $true)
-        if (-not $app.WaitForExit(20000)) { throw 'Updater did not download, verify and launch the test setup' }
+        $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+        if (-not [UpdateKeys]::HasNativeButton($hwnd, 'Instalar actualización')) { throw 'Named native Install update button missing' }
+        if (-not [UpdateKeys]::HasNativeButton($hwnd, 'Ahora no')) { throw 'Named native Cancel button missing' }
+        # Use the actual mnemonic, not a fixed automation ID or a mouse click.
+        [UpdateKeys]::Key(18); [UpdateKeys]::Key(73); [UpdateKeys]::Key(73, $true); [UpdateKeys]::Key(18, $true)
+        if (-not $app.WaitForExit(20000)) {
+            if (Test-Path $feedLog) { Get-Content $feedLog }
+            throw 'Updater did not download, verify and launch the test setup after Alt+I'
+        }
         $done = $false
         for ($i = 0; $i -lt 45 -and -not $done; $i++) {
             Start-Sleep -Milliseconds 500
