@@ -48,12 +48,26 @@ unsigned Get(const wchar_t* host, const wchar_t* path, bool asset, Consumer cons
                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session) return 0;
     WinHttpSetTimeouts(session.get(), 5000, 8000, 8000, 12000);
+#ifdef SRS_LOOPBACK_UPDATE_TEST
+    (void)host;
+    session.reset(WinHttpOpen(L"ServiciosRadioSocial CI", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0));
+    if (!session) return 0;
+    WinHttpSetTimeouts(session.get(), 5000, 8000, 8000, 12000);
+    Http connection(WinHttpConnect(session.get(), L"127.0.0.1", 38543, 0));
+    constexpr DWORD requestFlags = 0;
+#else
     Http connection(WinHttpConnect(session.get(), host, INTERNET_DEFAULT_HTTPS_PORT, 0));
+    constexpr DWORD requestFlags = WINHTTP_FLAG_SECURE;
+#endif
     if (!connection) return 0;
     Http request(WinHttpOpenRequest(connection.get(), L"GET", path, nullptr,
-                                   WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+                                   WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, requestFlags));
     if (!request) return 0;
+#ifdef SRS_LOOPBACK_UPDATE_TEST
+    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+#else
     DWORD policy = asset ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+#endif
     if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy))) return 0;
     const auto headers = asset ? L"Accept: application/octet-stream\r\n" : L"Accept: application/vnd.github+json\r\n";
     if (!WinHttpSendRequest(request.get(), headers, static_cast<DWORD>(-1), nullptr, 0, 0, 0) ||

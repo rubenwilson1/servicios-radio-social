@@ -123,7 +123,11 @@ public:
         Centre();
         CallAfter([this] {
             Focus(GoChats);
-            if (smoke_.empty()) BeginCheck(false);
+            if (smoke_.empty()) {
+#ifndef SRS_LOOPBACK_UPDATE_TEST
+                BeginCheck(false);
+#endif
+            }
             else RunSmoke();
         });
     }
@@ -359,7 +363,13 @@ private:
             wxMessageBox(L"No se pudo descargar o verificar el instalador. No se ejecutó nada.", L"Actualizaciones", wxOK | wxICON_ERROR, this);
             return;
         }
-        const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(static_cast<HWND>(GetHandle()), L"open", installer_.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+#ifdef SRS_LOOPBACK_UPDATE_TEST
+        // Only the separate CI test executable; the shipped app always opens the normal installer wizard.
+        const wchar_t* args = L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-";
+#else
+        const wchar_t* args = nullptr;
+#endif
+        const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(static_cast<HWND>(GetHandle()), L"open", installer_.c_str(), args, nullptr, SW_SHOWNORMAL));
         if (result <= 32) {
             wxMessageBox(L"Windows no inició el instalador. No se aplicó la actualización.", L"Actualizaciones", wxOK | wxICON_WARNING, this);
             return;

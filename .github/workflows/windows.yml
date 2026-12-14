@@ -20,7 +20,7 @@ jobs:
           if (-not $vs) { throw 'Visual Studio with the x64 MSVC toolchain not found' }
           Write-Output "Using MSVC installation $vs"
           $dev = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
-          $command = 'call "{0}" -no_logo -arch=amd64 -host_arch=amd64 && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target ServiciosRadioSocial native_demo_test updater_test --parallel 4' -f $dev
+          $command = 'call "{0}" -no_logo -arch=amd64 -host_arch=amd64 && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target ServiciosRadioSocial native_demo_test updater_test srs_isolated_update_test --parallel 4' -f $dev
           $buildScript = Join-Path $env:RUNNER_TEMP 'srs-build.cmd'
           Set-Content $buildScript -Value $command -Encoding ascii
           & cmd.exe /d /c $buildScript
@@ -51,6 +51,7 @@ jobs:
         shell: pwsh
         run: |
           ./tests/migration.ps1
+          ./tests/update-e2e.ps1
           ./tests/smoke.ps1
       - name: Encrypt the trial installer before upload
         run: |
