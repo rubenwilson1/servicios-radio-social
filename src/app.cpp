@@ -74,7 +74,20 @@ public:
         chatTitle_->SetFont(chatTitle_->GetFont().Bold());
         body->Add(chatTitle_, 0, wxBOTTOM, 4);
         history_ = new wxListBox(panel, wxID_ANY);
-        history_->SetName(L"Historial de mensajes de prueba");
+        history_->SetName(L"Historial de mensajes de prueba. Menú o Mayús+F10 para opciones");
+        history_->Bind(wxEVT_CONTEXT_MENU, [this](wxContextMenuEvent& event) {
+            auto row = history_->GetSelection();
+            if (event.GetPosition() != wxDefaultPosition) {
+                row = history_->HitTest(history_->ScreenToClient(event.GetPosition()));
+                if (row != wxNOT_FOUND) history_->SetSelection(row);
+            }
+            OpenMessageMenu(row);
+        });
+        history_->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
+            if ((event.GetKeyCode() == WXK_F10 && event.ShiftDown() && !event.ControlDown() && !event.AltDown()) ||
+                event.GetKeyCode() == WXK_WINDOWS_MENU) { OpenMessageMenu(history_->GetSelection()); return; }
+            event.Skip();
+        });
         body->Add(history_, 1, wxEXPAND | wxBOTTOM, 10);
         body->Add(new wxStaticText(panel, wxID_ANY, L"Escribir mensaje"), 0, wxBOTTOM, 4);
         compose_ = new wxTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(-1, 65), wxTE_MULTILINE);
@@ -131,6 +144,7 @@ private:
     wxTextCtrl *search_{}, *compose_{};
     wxStaticText* chatTitle_{};
     wxButton* send_{};
+    std::vector<social::Message> displayed_;
 
     void SaveDraft() { drafts_.Save(profile_, chat_, compose_->GetValue().ToStdWstring()); }
     void SwitchProfile(int row) {
@@ -166,19 +180,64 @@ private:
         RenderChat();
     }
     void RenderChat() {
-        history_->Clear();
+        history_->Clear(); displayed_.clear();
         wxString title = L"Ningún chat seleccionado";
         for (const auto& item : provider_->Chats(profile_)) {
             if (item.id != chat_) continue;
             title = wxString(item.label);
-            for (const auto& message : item.messages) history_->Append(wxString(message));
+            displayed_ = item.messages;
+            for (const auto& message : displayed_) history_->Append(wxString(message.label));
             break;
         }
+        if (!displayed_.empty()) history_->SetSelection(0);
         chatTitle_->SetLabel(title);
         compose_->Enable(chat_ != 0); send_->Enable(chat_ != 0);
         compose_->SetName(chat_ ? L"Escribir mensaje de prueba para " + title : wxString(L"Escribir mensaje de prueba"));
         compose_->ChangeValue(wxString(drafts_.Load(profile_, chat_)));
         Layout();
+    }
+    static wxString ActionLabel(social::Action action) {
+        using A = social::Action;
+        switch (action) {
+            case A::Reply: return L"Responder";
+            case A::PrivateReply: return L"Responder en privado";
+            case A::React: return L"Reaccionar…";
+            case A::RemoveReaction: return L"Quitar reacción";
+            case A::Forward: return L"Reenviar…";
+            case A::Copy: return L"Copiar texto";
+            case A::CopyLink: return L"Copiar enlace";
+            case A::Star: return L"Destacar";
+            case A::Unstar: return L"Quitar destacado";
+            case A::Pin: return L"Fijar…";
+            case A::Unpin: return L"Desfijar";
+            case A::Edit: return L"Editar…";
+            case A::Info: return L"Info del mensaje";
+            case A::Play: return L"Reproducir nota de voz";
+            case A::Open: return L"Abrir adjunto";
+            case A::Save: return L"Guardar adjunto…";
+            case A::DeleteLocal: return L"Eliminar para mí…";
+            case A::DeleteEveryone: return L"Eliminar para todos…";
+            case A::Report: return L"Reportar…";
+            case A::Select: return L"Seleccionar mensaje";
+        }
+        return wxEmptyString;
+    }
+    void OpenMessageMenu(int row) {
+        if (row < 0 || static_cast<size_t>(row) >= displayed_.size()) return;
+        const auto actions = social::MessageActions(displayed_[row]);
+        wxMenu menu;
+        int id = wxID_HIGHEST + 100;
+        for (auto action : actions) {
+            menu.Append(id, ActionLabel(action));
+            menu.Bind(wxEVT_MENU, [this, action](wxCommandEvent&) {
+                const auto label = ActionLabel(action);
+                SetStatusText(L"Demostración: " + label + L". No se ha realizado ninguna acción real.");
+                wxMessageBox(label + L" es una opción de demostración. No se ha realizado ninguna acción real.",
+                             L"Menú de mensaje de prueba", wxOK | wxICON_INFORMATION, this);
+            }, id++);
+        }
+        history_->PopupMenu(&menu);
+        history_->SetFocus();
     }
     void AppendDemoMessage() {
         auto value = compose_->GetValue().Trim().Trim(false);

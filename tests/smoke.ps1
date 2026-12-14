@@ -24,6 +24,51 @@ try {
     $bitmap.Save($screen, [System.Drawing.Imaging.ImageFormat]::Png)
     $graphics.Dispose(); $bitmap.Dispose()
     Write-Output 'Installed executable created a native main window. Focus dispatch, search without results and two independent drafts passed. No real account, network-provider or NVDA test was performed.'
+    Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class ContextMenuTest {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GuiInfo {
+        public int size, flags;
+        public IntPtr active, focus, capture, ownerMenu, moveSize, caret;
+        public int l, t, r, b;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint id, ref GuiInfo info);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    public static void Key(byte key, bool up = false) { keybd_event(key, 0, up ? 2u : 0u, UIntPtr.Zero); }
+    public static bool InPopup(IntPtr frame) {
+        uint pid;
+        var thread = GetWindowThreadProcessId(frame, out pid);
+        var info = new GuiInfo { size = Marshal.SizeOf(typeof(GuiInfo)) };
+        return GetGUIThreadInfo(thread, ref info) && (info.flags & 16) != 0;
+    }
+}
+"@
+    $shell = New-Object -ComObject WScript.Shell
+    if (-not $shell.AppActivate($p.Id)) { throw 'Cannot activate demo window for keys' }
+    Start-Sleep -Milliseconds 200
+    [ContextMenuTest]::Key(122); [ContextMenuTest]::Key(122, $true) # F11: history
+    Start-Sleep -Milliseconds 150
+    [ContextMenuTest]::Key(16); [ContextMenuTest]::Key(121); [ContextMenuTest]::Key(121, $true); [ContextMenuTest]::Key(16, $true)
+    $until = (Get-Date).AddSeconds(5)
+    while (-not [ContextMenuTest]::InPopup($p.MainWindowHandle) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
+    if (-not [ContextMenuTest]::InPopup($p.MainWindowHandle)) { throw 'Shift+F10 did not open the history popup' }
+    $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+    $bitmap.Save((Join-Path $env:RUNNER_TEMP 'srs-context-menu.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    $graphics.Dispose(); $bitmap.Dispose()
+    [ContextMenuTest]::Key(27); [ContextMenuTest]::Key(27, $true)
+    Start-Sleep -Milliseconds 160
+    if ([ContextMenuTest]::InPopup($p.MainWindowHandle)) { throw 'Escape did not close the history popup' }
+    [ContextMenuTest]::Key(93); [ContextMenuTest]::Key(93, $true) # Application/Menu key
+    $until = (Get-Date).AddSeconds(5)
+    while (-not [ContextMenuTest]::InPopup($p.MainWindowHandle) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
+    if (-not [ContextMenuTest]::InPopup($p.MainWindowHandle)) { throw 'Application key did not reopen the history popup' }
+    [ContextMenuTest]::Key(27); [ContextMenuTest]::Key(27, $true)
+    Write-Output 'History popup opened with Shift+F10 and Application/Menu, and closed on Escape.'
     # Verify minimizing and second launch restore the same normal-mode process.
     $normal = Start-Process $exe -PassThru
     try {

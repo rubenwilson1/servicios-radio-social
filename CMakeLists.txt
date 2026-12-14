@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ServiciosRadioSocial VERSION 0.2.0 LANGUAGES C CXX)
+project(ServiciosRadioSocial VERSION 0.2.1 LANGUAGES C CXX)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Se necesita MSVC para Windows de 64 bits")
 endif()

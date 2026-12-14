@@ -1,7 +1,7 @@
 name: Windows private trial
 on:
   push:
-    branches: [fase-1-interfaz-nativa]
+    branches: [fase-1-menu-mensajes]
 permissions:
   contents: read
 jobs:
@@ -56,7 +56,7 @@ jobs:
         run: |
           $exe = (Get-ChildItem dist -Filter '*.exe' -File | Select-Object -First 1).FullName
           $openssl = (Get-Command openssl.exe -ErrorAction Stop).Source
-          Compress-Archive -Path $exe, "$env:RUNNER_TEMP/srs-window.png" -DestinationPath "$env:RUNNER_TEMP/phase1.zip"
+          Compress-Archive -Path $exe, "$env:RUNNER_TEMP/srs-window.png", "$env:RUNNER_TEMP/srs-context-menu.png" -DestinationPath "$env:RUNNER_TEMP/phase1.zip"
           & $openssl cms -encrypt -binary -aes-256-gcm -in "$env:RUNNER_TEMP/phase1.zip" -out dist/phase1-installer.cms -outform DER .github/phase1-artifact-recipient.pem
           if ($LASTEXITCODE -ne 0) { throw 'Encryption failed' }
           @((Get-FileHash $exe).Hash, (Get-FileHash dist/phase1-installer.cms).Hash) | Set-Content dist/sha256.txt -Encoding ascii
