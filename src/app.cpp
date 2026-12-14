@@ -326,8 +326,23 @@ private:
                 return;
             }
             const auto version = wxString::FromUTF8(found.tag.c_str());
-            if (wxMessageBox(L"Está disponible " + version + L". ¿Descargar e instalar ahora? Se cerrará la aplicación. Guarda antes cualquier borrador de prueba.",
-                             L"Actualización de Servicios de Radio Social", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES) return;
+            wxDialog dialog(this, wxID_ANY, L"Actualización de Servicios de Radio Social");
+            auto* layout = new wxBoxSizer(wxVERTICAL);
+            auto* text = new wxStaticText(&dialog, wxID_ANY,
+                L"Está disponible " + version + L". ¿Descargar e instalar ahora?\nSe cerrará la aplicación. Guarda antes cualquier borrador de prueba.");
+            layout->Add(text, 0, wxALL, 12);
+            auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+            auto* install = new wxButton(&dialog, wxID_ANY, L"Instalar actualización");
+            auto* cancel = new wxButton(&dialog, wxID_CANCEL, L"Ahora no");
+            buttons->Add(install, 0, wxRIGHT, 8);
+            buttons->Add(cancel);
+            layout->Add(buttons, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+            dialog.SetSizerAndFit(layout);
+            install->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_YES); });
+            cancel->SetDefault();
+            cancel->SetFocus();
+            if (dialog.ShowModal() != wxID_YES) return;
+            dialog.Hide();
             const auto dir = root_ + L"\\Actualizaciones";
             if (!wxFileName::DirExists(dir) && !wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
                 wxMessageBox(L"No se pudo preparar la carpeta de descarga.", L"Actualizaciones", wxOK | wxICON_ERROR, this);

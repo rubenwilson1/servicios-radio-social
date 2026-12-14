@@ -60,10 +60,15 @@ public static class UpdateKeys {
             if (Test-Path $feedLog) { Get-Content $feedLog }
             throw 'Keyboard update check did not present confirmation'
         }
-        $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants,
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '6'))
-        if (-not $button) { throw 'Accessible Yes button missing' }
-        $button.SetFocus(); Start-Sleep -Milliseconds 150
+        $installCondition = [Windows.Automation.AndCondition]::new(
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Instalar actualización'),
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
+        $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $installCondition)
+        if (-not $button) { throw 'Accessible Install update button missing' }
+        # Move from the default cancellation button to Install with the keyboard only.
+        [UpdateKeys]::Key(16); [UpdateKeys]::Key(9); [UpdateKeys]::Key(9, $true); [UpdateKeys]::Key(16, $true)
+        Start-Sleep -Milliseconds 150
+        if (-not $button.Current.HasKeyboardFocus) { throw 'Shift+Tab did not reach the named Install update button' }
         [UpdateKeys]::Key(32); [UpdateKeys]::Key(32, $true)
         if (-not $app.WaitForExit(20000)) { throw 'Updater did not download, verify and launch the test setup' }
         $done = $false
